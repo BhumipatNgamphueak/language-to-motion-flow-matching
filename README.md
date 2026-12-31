@@ -6,11 +6,18 @@ Type a command such as *"Go to the direction of 7 o'clock at 5 inches/sec"* and 
 
 ```mermaid
 flowchart LR
-    U["Typed command"] --> L["LLM planner<br/>Gemini, ReAct agent"]
-    L -->|"goal, speed,<br/>acceleration"| C["Flow-matching model<br/>50 waypoints, replanned at 1 Hz"]
-    C --> P["PID controller"]
-    P --> R["Robot in<br/>TurtleSim Plus"]
-    R -->|"pose and velocity"| C
+    U["Typed command"] -->|"/LlmPrompt<br/>service"| L
+    subgraph N1["llm_node"]
+        L["ReAct agent<br/>Gemini 2.5 Flash"]
+    end
+    L -->|"/traj_context topic<br/>goal, speed, acceleration"| C
+    subgraph N2["turtle_controller"]
+        direction LR
+        C["13-value context<br/>in the robot's frame"] --> F["Flow-matching model<br/>1D U-Net, 10 Euler steps"]
+        F -->|"50 waypoints<br/>x, y, heading"| P["PID tracking<br/>one waypoint every 0.04 s"]
+    end
+    P -->|"velocity command"| R["TurtleSim Plus"]
+    R -->|"pose, replanned at 1 Hz"| C
 ```
 
 ![Two position commands: planned and actual paths](src/figures/position_paths.png)
@@ -26,6 +33,16 @@ flowchart LR
 | **My part** (Bhumipat) | The ROS 2 integration that connects the LLM planner to the flow-matching generator, and the center-of-mass trajectory for the hexapod. Teammates built the LLM agent and the flow-matching model. |
 | **What worked** | Absolute position goals passed 15 of 15 runs, with a mean error under 0.1 m. Generating one trajectory took 0.058 ± 0.005 s. |
 | **What did not** | The LLM took 5.2 ± 1.9 s to answer, which missed the target. The model does not follow the commanded speed, and it cannot go backward because it was trained on forward motion only. |
+
+## How the model works
+
+The model generates a whole trajectory at once, instead of one step at a time. It starts from random noise and follows a learned velocity field to a trajectory of robot poses.
+
+- **Training:** for a trajectory x₁ from the dataset and Gaussian noise x₀, take a point between them, xₜ = (1 − t) x₀ + t x₁. The network v(xₜ, t, context) learns to predict x₁ − x₀ with a mean squared error loss. This is independent conditional flow matching with σ = 0, from the `torchcfm` library.
+- **Network:** a conditional 1D U-Net over a horizon of 64 poses (x, y, heading), of which the first 50 are used. The 13-value context holds the goal, speed, acceleration and the robot's current state.
+- **Sampling:** 10 Euler steps from t = 0 to t = 1.
+
+Code: [`cfm.py`](src/trajectory_publisher/scripts/diffuser/models/cfm.py), [`temporal_film.py`](src/trajectory_publisher/scripts/diffuser/models/temporal_film.py), [`turtle_controller.py`](src/trajectory_publisher/scripts/turtle_controller.py), [`llm_node.py`](src/LlmPlanner-ROS2/LlmPlanner/src/llm_pack/scripts/llm_node.py).
 
 ## Experiment setup
 
@@ -105,6 +122,8 @@ A run passes when it meets every limit that applies to its class: velocity withi
 | Approach wall gently | Dir 0° \| Speed 0.100 m/s | Dir 0.0 ± 0.0° \| Velocity 0.124 ± 0.000 m/s | 5/5 | **PASS** | |
 
 </details>
+
+**How to read this.** Reaching a place works. Doing it at a given speed or by a deadline does not. Position errors stay below 0.1 m in every C2 and C4 prompt, while commands of 0.200 m/s ran at 0.084 to 0.151 m/s. With 75 runs, 57% has a 95% interval of about 46 to 68%. The five repeats of a prompt are not independent tests, so the true uncertainty about new commands is larger. No other planner was run on the same prompts, so these numbers do not show that flow matching beats a classical planner.
 
 ### Why runs failed
 
@@ -445,9 +464,10 @@ language-to-motion-flow-matching/
 
 ## References
 
-1. Y. Lipman et al. [Flow Matching for Generative Modeling](https://arxiv.org/abs/2210.02747). 2022.
-2. A. Tong et al. [Improving and Generalizing Flow-Based Generative Models with Minibatch Optimal Transport](https://arxiv.org/abs/2302.00482). 2023. The method behind the `torchcfm` library used here.
-3. M. Janner et al. [Planning with Diffusion for Flexible Behavior Synthesis](https://arxiv.org/abs/2205.09991). 2022. Related work on generating whole trajectories.
-4. S. Yao et al. [ReAct: Synergizing Reasoning and Acting in Language Models](https://arxiv.org/abs/2210.03629). 2022. The agent pattern used by the LLM planner.
+1. Y. Lipman, R. T. Q. Chen, H. Ben-Hamu, M. Nickel, M. Le. [Flow Matching for Generative Modeling](https://arxiv.org/abs/2210.02747). ICLR 2023.
+2. A. Tong, K. Fatras, N. Malkin, G. Huguet, Y. Zhang, J. Rector-Brooks, G. Wolf, Y. Bengio. [Improving and Generalizing Flow-Based Generative Models with Minibatch Optimal Transport](https://arxiv.org/abs/2302.00482). TMLR 2024. The paper behind the `torchcfm` library. This project uses its independent coupling, not the optimal-transport one.
+3. M. Janner, Y. Du, J. B. Tenenbaum, S. Levine. [Planning with Diffusion for Flexible Behavior Synthesis](https://proceedings.mlr.press/v162/janner22a.html). ICML 2022. Generating whole trajectories with a temporal U-Net.
+4. C. Chi, Z. Xu, S. Feng, E. Cousineau, Y. Du, B. Burchfiel, R. Tedrake, S. Song. [Diffusion Policy: Visuomotor Policy Learning via Action Diffusion](https://arxiv.org/abs/2303.04137). RSS 2023. Related work on conditional 1D U-Nets for robot actions.
+5. S. Yao, J. Zhao, D. Yu, N. Du, I. Shafran, K. Narasimhan, Y. Cao. [ReAct: Synergizing Reasoning and Acting in Language Models](https://arxiv.org/abs/2210.03629). ICLR 2023. The agent pattern used by the LLM planner.
 
-**Third-party code:** [`turtlesim_plus`](https://github.com/tchoopojcharoen/turtlesim_plus) by its original author, with its license kept in the package.
+**Third-party code:** [`turtlesim_plus`](https://github.com/tchoopojcharoen/turtlesim_plus) by its original author, with its license kept in the package. The agent uses [LangGraph](https://github.com/langchain-ai/langgraph).
