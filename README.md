@@ -1,13 +1,18 @@
-# Flow Matching – Physical AI (TurtleSim)
+# Language to Motion with an LLM and Flow Matching (ROS 2)
 
-> **Repository:** https://github.com/BhumipatNgamphueak/Flow_Matching_PhysicalAI  
-> **Branch:** `TurtleSim`
+Type a command such as *"Go to the direction of 7 o'clock at 5 inches/sec"* and a simulated robot carries it out. An LLM turns the sentence into a goal, speed and acceleration, a conditional flow matching (CFM) model turns those into a trajectory, and a PID controller follows it.
 
-This project integrates a **Large Language Model (LLM) planning node** with a **Conditional Flow Matching (CFM) trajectory generator**, enabling a robot to follow natural language motion commands end-to-end.
+**Team project**, FIBO, KMUTT, January to June 2026. Simulation only, in the 2D TurtleSim Plus simulator.
 
-The robot receives a free-form text prompt (e.g. *"Go to the direction of 7 o'clock at 5 inches/sec"*), the LLM extracts structured motion parameters, and the CFM model generates a smooth trajectory that the robot executes in TurtleSim.
+## At a glance
 
----
+| | |
+|---|---|
+| **Problem** | People give commands in loose language ("7 floor tiles ahead", "dog speed"), while a controller needs numbers. The previous semester's trajectory solver could also take more than 10 minutes per trajectory. |
+| **Scope** | Commands in English, a flat 2D world with no obstacles, goals up to 5 m away. 15 prompts in 5 classes, 5 repeats each (75 runs). |
+| **My part** (Bhumipat) | The ROS 2 integration that connects the LLM planner to the flow-matching generator, and the center-of-mass trajectory for the hexapod. Teammates built the LLM agent and the flow-matching model. |
+| **What worked** | Absolute position goals passed 15 of 15 runs, with a mean error under 0.1 m. Generating one trajectory took 0.058 ± 0.005 s. |
+| **What did not** | The LLM took 5.2 ± 1.9 s to answer, which missed the target. The model does not follow the commanded speed, and it cannot go backward because it was trained on forward motion only. |
 
 ## Semester Summary
 
@@ -16,7 +21,7 @@ The robot receives a free-form text prompt (e.g. *"Go to the direction of 7 o'cl
 | Trajectory | CFM Trajectory of Hexapod | Can exceed 10 min | **Flow Matching<br>0.0582 ± 0.0051 s** | **Pass** | Better |
 | LLM Response | Giving context to CFM | — | **5.223 ± 1.864 s** | Fail | Better |
 
-CFM Trajectory Generation improved from over 10 minutes to 0.0582 s using Flow Matching — a **10,000× speedup**. LLM Response for providing context to CFM achieved 5.223 s but did not meet the succession criteria. Both areas show clear improvement over the previous semester.
+CFM trajectory generation takes 0.0582 s. The previous semester's iterative solver could take more than 10 minutes, but it solved the hexapod trajectory, so the two times are not a like-for-like speedup. LLM Response for providing context to CFM achieved 5.223 s but did not meet the succession criteria.
 
 ---
 
@@ -204,7 +209,7 @@ After completion:
 | Checkpoint | `pose_trajectory_3DV2/.../state_192000.pt` (active; 6 training runs exist, only this one is loaded) |
 | Waypoints | 50 (trimmed from horizon 64) |
 | Timestep | 0.04 s → 2.0 s per plan |
-| Sampling steps | 10 (DDIM) |
+| Sampling steps | 10 (Euler) |
 | Replan rate | 1 Hz (disabled when `plan_once:=true`) |
 | Goal tolerance | 0.05 m |
 
@@ -258,11 +263,13 @@ After completion:
 
 ### CFM Pass Rate
 
-**Overall: 48 / 75 (64%)**
+**Overall: 43 / 75 (57%)**
+
+> **Correction:** an earlier version of this page said 48 / 75. It counted the "SE direction" prompt as 5/5, but that prompt ran at 0.084 m/s against a 0.200 m/s target, outside the ± 30% limit, and the charts below mark it as failed.
 
 | Class | Description | Pass |
 |---|---|---|
-| C1 | Direction + Speed | 14/15 (93%) |
+| C1 | Direction + Speed | 9/15 (60%) |
 | C2 | Absolute Position | 15/15 (100%) |
 | C3 | Speed + Duration | 9/15 (60%) |
 | C4 | Position + Duration | 5/15 (33%) |
@@ -285,7 +292,7 @@ After completion:
 |---|---|---|---|---|
 | Forward 0.12 m/s | Dir 0° \| Speed 0.120 m/s | Dir 0.2 ± 0.2° \| Velocity 0.096 ± 0.006 m/s | 5/5 | **PASS** |
 | 7-o'clock ~0.127 m/s | Dir 0° \| Speed 0.127 m/s | Dir 0.9 ± 0.2° \| Velocity 0.094 ± 0.008 m/s | 4/5 | PARTIAL |
-| SE direction | Dir 0° \| Speed 0.200 m/s | Dir 0.3 ± 0.3° \| Velocity 0.084 ± 0.003 m/s | 5/5 | **PASS** |
+| SE direction | Dir 0° \| Speed 0.200 m/s | Dir 0.3 ± 0.3° \| Velocity 0.084 ± 0.003 m/s | 0/5 | **FAIL** |
 
 #### C2 – Absolute Position
 
@@ -325,7 +332,7 @@ After completion:
 |---|---|---|---|---|
 | **Cat1** | CFM correct, prompt fail | Time constraint is physically infeasible — minimum triangular-profile time exceeds target regardless of planner | Position + hard deadline | C4P1 `"x=2.72 y=3.14 in 15 s"` (t_min=20.4 s), C4P3 `"10 ft west ≤ 15 s"` (t_min=17.5 s) |
 | **Cat2** | CFM fail, prompt pass | Prompt is valid but CFM cannot execute it — model not trained on negative-x trajectories | Reverse motion | C3P2 `"Keep going backward with max speed for 17 s"` |
-| **Cat3** | Both fail | Ambiguous speed reference + CFM ignores `v_const` (execution speed ≈ goal_dist / planning_horizon) | Informal/cultural speed unit | C5P1 `"Forward as fast as a man step"`, C5P2 `"7 book-lengths right at man-step speed"` |
+| **Cat3** | Both fail | Ambiguous speed reference + CFM ignores `v_const` (execution speed ≈ goal_dist / planning_horizon) | Informal/cultural speed unit | C1P3 `"Move to relative southeast, as fast as you are approaching the target"`, C5P1 `"Forward as fast as a man step"`, C5P2 `"7 book-lengths right at man-step speed"` |
 
 ---
 
@@ -358,11 +365,11 @@ After completion:
 
 ### What Improved
 
-**CFM trajectory generation** is the standout success. Generation time dropped from over 10 minutes (previous iterative solver) to **0.0582 ± 0.0051 s** using Flow Matching — a roughly 10,000× speedup — and passes the succession criterion. The model generalises well to unseen goal positions and heading angles through body-frame normalisation, achieving 100% pass rate on absolute-position prompts (C2) and 93% on direction+speed prompts (C1).
+**CFM trajectory generation** takes **0.0582 ± 0.0051 s** and passes the target. The model generalises well to unseen goal positions and heading angles through body-frame normalisation, achieving 100% pass rate on absolute-position prompts (C2), while direction errors stay below 1° on direction+speed prompts (C1).
 
 **End-to-end natural language → motion** pipeline is fully operational. A user prompt in free-form English is parsed by the LLM, converted to a typed ROS 2 `TrajContext` message, and executed by the CFM controller within a single pipeline with no manual parameter tuning between steps. The system handles informal units ("floor-tile", "book-length", clock-direction bearings) and cultural speed references through explicit LLM prompt engineering.
 
-**Overall CFM execution pass rate of 64%** (48/75 runs) across five prompt difficulty classes demonstrates that the trajectory generator is reliable for well-specified goals, even when the natural language input requires interpretation.
+**The overall pass rate is 57%** (43/75 runs). The generator is reliable for position goals. Most failures come from speed and deadline requirements.
 
 ---
 
@@ -379,7 +386,7 @@ After completion:
 
 ### Summary
 
-The CFM trajectory generator is production-ready for the TurtleSim environment. The LLM integration closes the natural-language-to-motion loop and demonstrates clear value, but latency (5.2 s mean) must be reduced — either through a smaller/local model, prompt caching, or moving to a faster API tier — before the system can be used for reactive control. CFM training should be extended to include backward trajectories and speed-conditioned data to eliminate Cat2 and Cat3 failure modes.
+The CFM trajectory generator reaches position goals reliably in TurtleSim. The LLM integration closes the natural-language-to-motion loop and demonstrates clear value, but latency (5.2 s mean) must be reduced — either through a smaller/local model, prompt caching, or moving to a faster API tier — before the system can be used for reactive control. CFM training should be extended to include backward trajectories and speed-conditioned data to eliminate Cat2 and Cat3 failure modes.
 
 ---
 
@@ -451,3 +458,14 @@ Flow_Matching_PhysicalAI/
 | Blank matplotlib window | `sudo apt install python3-pyqt5` and `export MPLBACKEND=Qt5Agg` |
 | Build fails with symlink error | `rm -rf build/<pkg> install/<pkg>` then rebuild |
 | Disk full during `pip install cu121` | `pip cache purge`, free space, retry |
+
+---
+
+## References
+
+1. Y. Lipman et al. [Flow Matching for Generative Modeling](https://arxiv.org/abs/2210.02747). 2022.
+2. A. Tong et al. [Improving and Generalizing Flow-Based Generative Models with Minibatch Optimal Transport](https://arxiv.org/abs/2302.00482). 2023. The method behind the `torchcfm` library used here.
+3. M. Janner et al. [Planning with Diffusion for Flexible Behavior Synthesis](https://arxiv.org/abs/2205.09991). 2022. Related work on generating whole trajectories.
+4. S. Yao et al. [ReAct: Synergizing Reasoning and Acting in Language Models](https://arxiv.org/abs/2210.03629). 2022. The agent pattern used by the LLM planner.
+
+**Third-party code:** [`turtlesim_plus`](https://github.com/tchoopojcharoen/turtlesim_plus) by its original author, with its license kept in the package.
