@@ -204,8 +204,8 @@ sudo apt update && sudo apt install -y \
 ### 2. Clone the workspace
 
 ```bash
-git clone https://github.com/BhumipatNgamphueak/Flow_Matching_PhysicalAI.git language-to-motion
-cd language-to-motion
+git clone https://github.com/BhumipatNgamphueak/language-to-motion-flow-matching.git
+cd language-to-motion-flow-matching
 ```
 
 > `src/LlmPlanner-ROS2/` is included in this repository — no separate clone needed.
@@ -393,7 +393,7 @@ After completion:
 <summary><b>Project layout</b></summary>
 
 ```
-Flow_Matching_PhysicalAI/
+language-to-motion-flow-matching/
 ├── src/
 │   ├── trajectory_publisher/          # Main ROS 2 package
 │   │   ├── launch/turtlesim_trapezoid.launch.py
